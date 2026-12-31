@@ -50,10 +50,12 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 #mMon.on,#mTol.on{background:#1565c0;color:#fff}
 textarea{width:100%;font-size:20px;padding:8px 10px;border:1px solid #aaa;border-radius:10px;font-family:inherit;resize:vertical}
 textarea:focus{outline:3px solid #1e88e5}
+.inv{padding:10px;border-radius:10px;font-weight:700;text-align:center;margin-bottom:10px;cursor:pointer}
 </style>
 </head>
 <body>
 <h1>Gestione pneumatici</h1>
+<div id="statoInvio" class="inv"></div>
 
 <details>
   <summary>Impostazioni</summary>
@@ -64,6 +66,7 @@ textarea:focus{outline:3px solid #1e88e5}
   <button id="btnCfg" class="verde">Salva impostazioni</button>
   <p class="nota">Schede salvate sul telefono: <b id="nSalvate">0</b></p>
   <div class="barra">
+    <button id="btnDbx" class="grigio">Collega / scollega Dropbox</button>
     <button id="btnXlsx" class="grigio">Scarica Excel</button>
     <button id="btnBackup" class="grigio">Copia di sicurezza</button>
     <button id="btnRipristina" class="grigio">Ripristina copia</button>
@@ -131,9 +134,9 @@ textarea:focus{outline:3px solid #1e88e5}
   <label class="f"><span>Misura</span><input type="text" id="misuraAnt" autocomplete="off"></label>
   <label class="f"><span>Marca e modello</span><input type="text" id="marcaAnt" autocomplete="off"></label>
   <div class="r3">
-    <label class="f"><span>SX (mm)</span><input type="tel" id="antSx"></label>
+    <label class="f"><span>SX (mm)</span><input type="text" inputmode="decimal" id="antSx"></label>
     <label class="f"><span>DOT</span><input type="text" id="dotAnt" autocomplete="off"></label>
-    <label class="f"><span>DX (mm)</span><input type="tel" id="antDx"></label>
+    <label class="f"><span>DX (mm)</span><input type="text" inputmode="decimal" id="antDx"></label>
   </div>
 </div>
 
@@ -144,9 +147,9 @@ textarea:focus{outline:3px solid #1e88e5}
   <label class="f"><span>Misura</span><input type="text" id="misuraPost" autocomplete="off"></label>
   <label class="f"><span>Marca e modello</span><input type="text" id="marcaPost" autocomplete="off"></label>
   <div class="r3">
-    <label class="f"><span>SX (mm)</span><input type="tel" id="postSx"></label>
+    <label class="f"><span>SX (mm)</span><input type="text" inputmode="decimal" id="postSx"></label>
     <label class="f"><span>DOT</span><input type="text" id="dotPost" autocomplete="off"></label>
-    <label class="f"><span>DX (mm)</span><input type="tel" id="postDx"></label>
+    <label class="f"><span>DX (mm)</span><input type="text" inputmode="decimal" id="postDx"></label>
   </div>
 </div>
 
@@ -165,8 +168,9 @@ textarea:focus{outline:3px solid #1e88e5}
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const INTEST=["Data","Ora","Targa","KM","Cliente","Marca/Modello Auto","Quantità","Stagione","Tipo Ruota","Locazione","XL","TPMS","Misura Ant","Marca Ant","Ant SX (mm)","DOT Ant","Ant DX (mm)","Post SX (mm)","DOT Post","Post DX (mm)","Misura Post","Marca Post","Deposito","Copricerchi","Note"];
+const INTEST=["Data","Ora","Targa","KM","Cliente","Marca/Modello Auto","Quantità","Stagione","Tipo Ruota","Locazione","XL","TPMS","Misura Ant","Marca Ant","Ant SX (mm)","DOT Ant","Ant DX (mm)","Post SX (mm)","DOT Post","Post DX (mm)","Misura Post","Marca Post","Deposito","Copricerchi","Note","Protocollo","Data fine deposito"];
 const KEYS=["data","ora","targa","km","cliente","auto","qta","stagione","tipo","loc","xl","tpms","misuraAnt","marcaAnt","antSx","dotAnt","antDx","postSx","dotPost","postDx","misuraPost","marcaPost","deposito","copri","note"];
+const COLS=[...KEYS,"protocollo","fineDep"];
 const SP=["antSx","antDx","postSx","postDx"];
 const GOMME=["qta","tipo","loc","xl","tpms","copri","note","misuraAnt","marcaAnt","dotAnt","misuraPost","marcaPost","dotPost",...SP];
 
@@ -220,6 +224,9 @@ function leggiScheda(){
 function aggiornaStato(){
   $("statoCoda").textContent="Foto in coda: "+coda.length;
   $("nSalvate").textContent=archivio.length;
+  const e=$("statoInvio"),n=inviare.length;
+  if(!dbx){e.textContent="Dropbox: non collegato (tocca per collegare)";e.style.background="#cfd8dc";e.style.color="#37474f";}
+  else{e.textContent=sincro?"Invio in corso...":n?"Schede da inviare: "+n+" (tocca per riprovare)":"Dropbox: tutto inviato";e.style.background=n?"#ef6c00":"#2e7d32";e.style.color="#fff";}
 }
 function scarica(blob,nome){
   const url=URL.createObjectURL(blob),a=document.createElement("a");
@@ -269,7 +276,7 @@ function salva(){
   const i=archivio.findIndex(x=>norm(x.targa)===r.targa&&x.stagione===r.stagione);
   const vecchia=i>=0?archivio[i]:null;
   if(i>=0)archivio[i]=r;else archivio.push(r);
-  if(scrivi("archivio",archivio)){aggiornaStato();toast(i>=0?"SCHEDA AGGIORNATA SUL TELEFONO":"SCHEDA SALVATA SUL TELEFONO");}
+  if(scrivi("archivio",archivio)){salvato(r);}
   else if(vecchia)archivio[i]=vecchia;else archivio.pop();
 }
 function nuova(){
@@ -438,9 +445,168 @@ function creaXlsx(righe){
   ].map(f=>({name:f.name,data:enc.encode(f.x)}));
   return zipStore(files);
 }
+// ==DBX-START==
+const DBX_KEY="lqu3e789a1cpy2i",DBX_URI="https://2024dam.github.io/qm91wn82/",DBX_FILE="/archivio_pneumatici.xlsx";
+let dbx=leggi("dbx",null),inviare=leggi("daInviare",[]),sincro=false;
+const NS="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const colN=s=>[...s].reduce((a,c)=>a*26+c.charCodeAt(0)-64,0)-1;
+const b64u=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const parseData=(d,o)=>{const m=/(\d+)\/(\d+)\/(\d+)/.exec(d||"");if(!m)return 0;const t=/(\d+):(\d+)/.exec(o||"")||[0,0,0];return new Date(+m[3],m[2]-1,+m[1],+t[1],+t[2]).getTime()};
+function tabella(){return[INTEST,...archivio.map(r=>COLS.map(k=>k==="targa"?norm(r[k]):k==="deposito"?(r[k]||"SÌ"):(r[k]??"")))]}
+
+async function dbxLogin(){
+  if(location.origin+location.pathname!==DBX_URI){toast("APRI LA PAGINA DALL'INDIRIZZO UFFICIALE PER COLLEGARE DROPBOX","err");return;}
+  const v=b64u(crypto.getRandomValues(new Uint8Array(48)));
+  localStorage.setItem("dbxV",v);
+  const ch=b64u(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v)));
+  location.href="https://www.dropbox.com/oauth2/authorize?"+new URLSearchParams({client_id:DBX_KEY,response_type:"code",code_challenge:ch,code_challenge_method:"S256",token_access_type:"offline",redirect_uri:DBX_URI});
+}
+async function dbxToken(p){
+  const r=await fetch("https://api.dropboxapi.com/oauth2/token",{method:"POST",body:new URLSearchParams({client_id:DBX_KEY,...p})});
+  const j=await r.json();if(!r.ok)throw new Error(j.error_description||j.error||"login Dropbox");
+  return j;
+}
+async function dbxFineLogin(){
+  const code=new URLSearchParams(location.search).get("code");
+  if(!code)return;
+  history.replaceState(null,"",location.pathname);
+  try{
+    const j=await dbxToken({grant_type:"authorization_code",code,redirect_uri:DBX_URI,code_verifier:localStorage.getItem("dbxV")||""});
+    if(!localStorage.getItem("archivioPreDbx"))localStorage.setItem("archivioPreDbx",JSON.stringify(archivio));
+    dbx={refresh:j.refresh_token,access:j.access_token,exp:Date.now()+j.expires_in*1000};scrivi("dbx",dbx);
+    toast("DROPBOX COLLEGATO","info");
+  }catch(e){toast("ERRORE COLLEGAMENTO DROPBOX: "+e.message,"err")}
+}
+async function accesso(){
+  if(!dbx)throw new Error("Dropbox non collegato");
+  if(Date.now()>dbx.exp-60000){const j=await dbxToken({grant_type:"refresh_token",refresh_token:dbx.refresh});dbx.access=j.access_token;dbx.exp=Date.now()+j.expires_in*1000;scrivi("dbx",dbx);}
+  return dbx.access;
+}
+async function dbxScarica(){
+  const r=await fetch("https://content.dropboxapi.com/2/files/download",{method:"POST",headers:{Authorization:"Bearer "+await accesso(),"Dropbox-API-Arg":JSON.stringify({path:DBX_FILE})}});
+  if(r.status===409){const e=await r.text();if(e.includes("not_found"))return null;throw new Error(e.slice(0,80));}
+  if(!r.ok)throw new Error("Dropbox "+r.status);
+  return{rev:JSON.parse(r.headers.get("dropbox-api-result")).rev,bytes:new Uint8Array(await r.arrayBuffer())};
+}
+async function dbxCarica(bytes,rev){
+  const r=await fetch("https://content.dropboxapi.com/2/files/upload",{method:"POST",headers:{Authorization:"Bearer "+await accesso(),"Content-Type":"application/octet-stream","Dropbox-API-Arg":JSON.stringify({path:DBX_FILE,mode:rev?{".tag":"update",update:rev}:"add",autorename:false,mute:true})},body:bytes});
+  if(r.status===409)return false;
+  if(!r.ok)throw new Error("Dropbox "+r.status);
+  return true;
+}
+
+async function inflate(b){return new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer())}
+async function leggiZip(u8){
+  const dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength);
+  let e=u8.length-22;while(e>=0&&dv.getUint32(e,true)!==0x06054b50)e--;
+  if(e<0)throw new Error("file Excel non valido");
+  const n=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);const out=[];
+  for(let i=0;i<n;i++){
+    const met=dv.getUint16(p+10,true),cs=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lo=dv.getUint32(p+42,true);
+    const name=new TextDecoder().decode(u8.subarray(p+46,p+46+nl));
+    const ls=lo+30+dv.getUint16(lo+26,true)+dv.getUint16(lo+28,true),raw=u8.subarray(ls,ls+cs);
+    if(!name.endsWith("/"))out.push({name,data:met===8?await inflate(raw):raw.slice()});
+    p+=46+nl+xl+cl;
+  }
+  return out;
+}
+function leggiCelle(doc,ss){
+  return Array.from(doc.getElementsByTagNameNS(NS,"row")).map(el=>{
+    const v={};
+    for(const c of Array.from(el.getElementsByTagNameNS(NS,"c"))){
+      const ci=colN(c.getAttribute("r").replace(/\d+/g,"")),ty=c.getAttribute("t"),x=c.getElementsByTagNameNS(NS,"v")[0];
+      v[ci]=ty==="s"?(x?ss[+x.textContent]:""):ty==="inlineStr"?Array.from(c.getElementsByTagNameNS(NS,"t")).map(t=>t.textContent).join(""):(x?x.textContent:"");
+    }
+    return{el,n:+el.getAttribute("r"),v};
+  });
+}
+async function apri(bytes){
+  const files=await leggiZip(bytes),dec=new TextDecoder();
+  const sh=files.find(x=>x.name==="xl/worksheets/sheet1.xml");if(!sh)throw new Error("foglio non trovato");
+  const sst=files.find(x=>x.name==="xl/sharedStrings.xml");
+  const ss=sst?Array.from(new DOMParser().parseFromString(dec.decode(sst.data),"application/xml").getElementsByTagNameNS(NS,"si")).map(si=>Array.from(si.getElementsByTagNameNS(NS,"t")).map(t=>t.textContent).join("")):[];
+  const doc=new DOMParser().parseFromString(dec.decode(sh.data),"application/xml");
+  const sd=doc.getElementsByTagNameNS(NS,"sheetData")[0],righe=leggiCelle(doc,ss),col={};
+  if(righe.length)for(const k in righe[0].v)if(righe[0].v[k])col[righe[0].v[k].trim()]=+k;
+  return{files,sh,doc,sd,righe,col};
+}
+function nuovaRiga(F,n){const el=F.doc.createElementNS(NS,"row");el.setAttribute("r",n);F.sd.appendChild(el);const r={el,n,v:{}};F.righe.push(r);return r}
+function impostaCella(F,riga,ci,testo){
+  const ref=colL(ci)+riga.n,cs=Array.from(riga.el.getElementsByTagNameNS(NS,"c"));
+  let c=cs.find(x=>x.getAttribute("r")===ref);
+  if(!c){c=F.doc.createElementNS(NS,"c");c.setAttribute("r",ref);riga.el.insertBefore(c,cs.find(x=>colN(x.getAttribute("r").replace(/\d+/g,""))>ci)||null);}
+  riga.el.removeAttribute("spans");
+  while(c.firstChild)c.removeChild(c.firstChild);
+  c.removeAttribute("t");
+  if(testo==="")return;
+  c.setAttribute("t","inlineStr");
+  const is=F.doc.createElementNS(NS,"is"),t=F.doc.createElementNS(NS,"t");
+  t.setAttributeNS("http://www.w3.org/XML/1998/namespace","xml:space","preserve");t.textContent=testo;is.appendChild(t);c.appendChild(is);
+}
+async function applica(bytes,records){
+  const F=await apri(bytes);
+  if(!F.righe.length)nuovaRiga(F,1);
+  const H=F.righe[0];let next=Math.max(-1,...Object.keys(H.v).map(Number))+1;
+  for(const h of INTEST)if(!(h in F.col)){F.col[h]=next++;impostaCella(F,H,F.col[h],h);}
+  const tc=F.col["Targa"],sc=F.col["Stagione"];
+  for(const r of records){
+    let riga=F.righe.find(x=>x.n>1&&norm(x.v[tc])===r.targa&&String(x.v[sc]||"").trim().toUpperCase()===r.stagione);
+    if(!riga){if(r._solo)continue;riga=nuovaRiga(F,Math.max(...F.righe.map(x=>x.n))+1);}
+    INTEST.forEach((h,i)=>{const k=COLS[i];if(k==="protocollo"||(r._solo&&!r._solo.includes(k)))return;impostaCella(F,riga,F.col[h],String(r[k]??""));});
+  }
+  for(const d of Array.from(F.doc.getElementsByTagNameNS(NS,"dimension")))d.parentNode.removeChild(d);
+  let x=new XMLSerializer().serializeToString(F.doc);
+  if(!x.startsWith("<?xml"))x='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+x;
+  F.sh.data=new TextEncoder().encode(x);
+  return zipStore(F.files);
+}
+function recordDa(F){
+  return F.righe.slice(1).map(x=>{
+    const r={};INTEST.forEach((h,i)=>{r[COLS[i]]=h in F.col?String(x.v[F.col[h]]??"").trim():""});
+    r.targa=norm(r.targa);r.stagione=r.stagione.toUpperCase();r.ts=parseData(r.data,r.ora);return r;
+  }).filter(r=>r.targa&&r.stagione);
+}
+function unisci(remoti){
+  const k=r=>r.targa+"|"+r.stagione,m=new Map(remoti.map(r=>[k(r),r]));
+  for(const p of inviare){if(p._solo){const e=m.get(k(p));if(e)for(const f of p._solo)e[f]=p[f];}else m.set(k(p),p);}
+  archivio=[...m.values()];scrivi("archivio",archivio);
+}
+function accoda(r){inviare.push(r);scrivi("daInviare",inviare)}
+function salvato(r){
+  const altra=r.stagione==="INVERNALE"?"ESTIVO":r.stagione==="ESTIVO"?"INVERNALE":"";
+  accoda(r);
+  if(r.deposito==="SÌ"&&altra){
+    const o=archivio.find(x=>norm(x.targa)===r.targa&&x.stagione===altra);
+    if(o){o.fineDep=r.data;scrivi("archivio",archivio);}
+    accoda({targa:r.targa,stagione:altra,fineDep:r.data,_solo:["fineDep"]});
+  }
+  if(dbx){toast("SALVATA SUL TELEFONO. Invio a Dropbox...","info");sincronizza(true);}
+  else{aggiornaStato();toast("SALVATA SUL TELEFONO. Dropbox non collegato","avv");}
+}
+async function sincronizza(mostra){
+  if(sincro||!dbx)return;
+  sincro=true;aggiornaStato();
+  try{
+    for(let i=0;i<4;i++){
+      const f=await dbxScarica(),n=inviare.length;
+      let bytes=f?f.bytes:creaXlsx(tabella());
+      if(f&&n)bytes=await applica(f.bytes,inviare);
+      if((n||!f)&&!(await dbxCarica(bytes,f&&f.rev)))continue;
+      inviare=inviare.slice(n);scrivi("daInviare",inviare);
+      unisci(recordDa(await apri(bytes)));
+      if(mostra&&n)toast("SALVATA SU EXCEL (DROPBOX)");
+      return;
+    }
+    throw new Error("file occupato, riprova");
+  }catch(e){
+    if(mostra){const off=!navigator.onLine||e instanceof TypeError;
+      toast(off?"SALVATA SUL TELEFONO, NON ANCORA SU EXCEL (manca la rete)":"ERRORE DROPBOX: "+e.message+". Schede in attesa: "+inviare.length,off?"avv":"err");}
+  }finally{sincro=false;aggiornaStato()}
+}
+// ==DBX-END==
 function esportaExcel(){
   if(!archivio.length){toast("NESSUNA SCHEDA SALVATA","avv");return;}
-  const righe=[INTEST,...archivio.map(r=>KEYS.map(k=>k==="targa"?norm(r[k]):k==="deposito"?(r[k]||"SÌ"):(r[k]??"")))];
+  const righe=tabella();
   scarica(new Blob([creaXlsx(righe)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),"archivio_pneumatici.xlsx");
 }
 function backup(){scarica(new Blob([JSON.stringify(archivio)],{type:"application/json"}),"backup_pneumatici.json")}
@@ -512,6 +678,12 @@ function avvia(){
   document.addEventListener("input",e=>e.target.classList.remove("pre"));
   const b=leggi("bozza",{});
   if(b.targa){$("targa").value=b.targa;cerca(false)}
+  $("statoInvio").addEventListener("click",()=>dbx?sincronizza(true):dbxLogin());
+  $("btnDbx").addEventListener("click",()=>{if(!dbx)dbxLogin();else if(confirm("Scollegare Dropbox da questo telefono?")){dbx=null;localStorage.removeItem("dbx");aggiornaStato()}});
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)sincronizza(false)});
+  window.addEventListener("online",()=>sincronizza(true));
+  setInterval(()=>{if(inviare.length)sincronizza(false)},60000);
+  dbxFineLogin().then(()=>{aggiornaStato();sincronizza(false)});
 }
 avvia();
 </script>
